@@ -19,21 +19,26 @@
 #
 #      yt_transcript.py
 #
-#      Grabs the caption track of a YouTube video straight to a text file.
+#      Grabs the caption track of a YouTube video straight to text.
 #      No video download and no API key needed. YouTube already has the
 #      captions, this just fetches them.
 #
 #      Needs one package:  pip install youtube-transcript-api
 #
 #      Usage:
-#          yt_transcript.py <url_or_id> [output_path]
+#          yt-transcript <url_or_id> [-o PATH] [--plain|--timestamps]
+#          python yt_transcript.py <url_or_id> ...        (same thing, no install)
 #
 #      Takes a full URL, a share link, a shorts/embed/live link or a bare
-#      11-character video id. Output file has two blocks: the plain text in
-#      one lump, then the same thing timestamped line by line. Default output
-#      lands in ./transcripts/<video_id>.txt next to wherever you run it.
+#      11-character video id. Writes ./transcripts/<video_id>.txt by default.
+#      Use -o - to send it to stdout instead, which is how you pipe it into
+#      something else. Default output is the transcript text on its own,
+#      because that is what goes into a context window. --timestamps gives
+#      it [hh:mm:ss] line by line instead.
 #
-import sys, os, re
+import sys, os, re, argparse
+
+__version__ = "1.1.0"
 
 
 def extract_id(s):
@@ -66,24 +71,60 @@ def ts(sec):
     return f"{h:02d}:{m:02d}:{s:02d}" if h else f"{m:02d}:{s:02d}"
 
 
-def main():
-    if len(sys.argv) < 2:
-        print("usage: yt_transcript.py <url_or_id> [output_path]")
-        sys.exit(2)
-    vid = extract_id(sys.argv[1])
-    snippets = fetch_snippets(vid)
+def build_parser():
+    p = argparse.ArgumentParser(
+        prog="yt-transcript",
+        description="Fetch a YouTube video's caption track as text. No API key needed.",
+        epilog="Use -o - to write to stdout, which is the usual way to pipe a transcript "
+               "into something else.",
+    )
+    p.add_argument("video", metavar="URL_OR_ID",
+                   help="video URL, share link, shorts/embed/live link, or bare 11-character id")
+    p.add_argument("-o", "--output", metavar="PATH",
+                   help="output file, or - for stdout (default: transcripts/<video_id>.txt)")
+    fmt = p.add_mutually_exclusive_group()
+    fmt.add_argument("--plain", action="store_const", const="plain", dest="fmt",
+                     help="transcript text only, no timestamps (default)")
+    fmt.add_argument("--timestamps", action="store_const", const="timestamps", dest="fmt",
+                     help="one line per segment, prefixed [hh:mm:ss]")
+    p.set_defaults(fmt="plain")
+    p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    return p
+
+
+def render(vid, snippets, fmt, header):
     plain = re.sub(r'\s+', ' ', " ".join(t.strip() for _, t in snippets if t and t.strip())).strip()
-    timestamped = "\n".join(f"[{ts(st)}] {t.strip()}" for st, t in snippets if t and t.strip())
-    out = sys.argv[2] if len(sys.argv) > 2 else os.path.join("transcripts", f"{vid}.txt")
+    stamped = "\n".join(f"[{ts(st)}] {t.strip()}" for st, t in snippets if t and t.strip())
+    parts = []
+    if header:
+        parts.append(f"# YouTube transcript - {vid}\n# https://youtu.be/{vid}\n")
+    parts.append((stamped if fmt == "timestamps" else plain) + "\n")
+    return "\n".join(parts), plain
+
+
+def main():
+    args = build_parser().parse_args()
+    vid = extract_id(args.video)
+    snippets = fetch_snippets(vid)
+    out = args.output or os.path.join("transcripts", f"{vid}.txt")
+    to_stdout = out == "-"
+    text, plain = render(vid, snippets, args.fmt, header=not to_stdout)
+    if to_stdout:
+        # stdout is cp1252 on a default Windows console, which kills any
+        # transcript that isn't English. Force UTF-8 where we can.
+        try:
+            sys.stdout.reconfigure(encoding="utf-8")
+        except Exception:
+            pass
+        sys.stdout.write(text)
+        # counts go to stderr so they never end up in the pipe
+        print(f"segments: {len(snippets)}  words: {len(plain.split())}", file=sys.stderr)
+        return
     outdir = os.path.dirname(out)
     if outdir:
         os.makedirs(outdir, exist_ok=True)
     with open(out, "w", encoding="utf-8") as f:
-        f.write(f"# YouTube transcript - {vid}\n# https://youtu.be/{vid}\n\n")
-        f.write("## Plain text\n\n")
-        f.write(plain + "\n\n")
-        f.write("## Timestamped\n\n")
-        f.write(timestamped + "\n")
+        f.write(text)
     print("WROTE", out)
     print("words:", len(plain.split()))
     print("segments:", len(snippets))

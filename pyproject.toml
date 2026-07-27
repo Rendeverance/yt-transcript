@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "yt-transcript"
+version = "1.1.0"
+description = "Fetch a YouTube video's caption track as text. No API key needed."
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "MIT" }
+authors = [{ name = "rendeverance" }]
+keywords = ["youtube", "transcript", "captions", "subtitles", "cli", "llm"]
+dependencies = ["youtube-transcript-api"]
+
+[project.urls]
+Homepage = "https://github.com/Rendeverance/yt-transcript"
+
+[project.scripts]
+yt-transcript = "yt_transcript:main"
+
+[tool.setuptools]
+py-modules = ["yt_transcript"]
